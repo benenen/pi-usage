@@ -54,13 +54,29 @@ no network needed.
 
 A provider is shown only when it backs the current session (`ctx.model.provider`), its API key resolves, and the endpoint answers; failures hide that segment silently. Switching sessions to another provider shows that provider's usage instead.
 
+Silent hiding makes expired credentials invisible — `bun run preview` prints which
+key answered, or why a provider was skipped:
+
+```
+[ok]   go: auth.json:opencode-go
+[skip] zai: auth.json:zai-coding-cn: api.z.ai: 当前用户不存在coding plan (1 candidate key(s))
+[ok]   deepseek: keys/deepseek
+☁ go 5h 0% | wk 0% | mo 65% | reset 4h16m  ·  ds ¥9.93
+```
+
 ## Keys
 
-First match wins:
+Candidates are collected from every source and tried in order until one answers:
 
 1. Pi's own resolved auth for the session provider — `ctx.modelRegistry.getApiKeyForProvider` (whatever you configured with `/login` or in `~/.pi/agent/auth.json`; usually nothing to do)
 2. `~/.pi/keys/<provider id>` — plain text, `chmod 600` recommended
 3. environment variable — `OPENCODE_GO_API_KEY`, `ZAI_API_KEY`, `DEEPSEEK_API_KEY`
+
+A rejected key (`401`/`403`) falls through to the next candidate, so a stale file
+copy no longer hides a segment that pi's own auth could still serve. Every other
+failure — endpoint down, non-JSON body, an account without a coding plan — stops
+the chain, because another key cannot fix it. The candidate that answered is
+remembered and tried first on the next refresh.
 
 If your pi provider is already authenticated (e.g. you can chat with it), the usage line just works — no extra setup. Only use the file/env paths when the endpoint needs a key that differs from the session's pi auth (e.g. a bare DeepSeek balance key while chatting via OpenCode Go):
 
@@ -82,26 +98,38 @@ Then `/reload` inside pi.
 
 ## Preview without pi
 
-Fetch every configured provider and print the usage line text (needs a key):
+Fetch every provider and print the usage line text. `[ok]` names the credential
+source that answered, `[skip]` names the one that did not and why (without a pi
+runtime it reads `~/.pi/agent/auth.json` directly):
 
 ```bash
 bun run preview
+# inside pi, PI_PROVIDER restricts it to the session's provider
 ```
 
 Render the whole footer offline at widths 200 / 96 / 58 / 30 (no key, no
 network — fake session and providers):
 
 ```bash
-node scripts/preview-footer.ts
+bun run preview:footer
+```
+
+## Develop
+
+```bash
+bun install     # typescript, @types/bun, pi's extension types
+bun run check   # tsc --noEmit against tsconfig.json
 ```
 
 ## Layout
 
 ```
 index.ts            entry — assembles providers, resolves segments, wires pi events
-lib/types.ts        Provider / WindowStat / ProviderView contracts
-lib/keys.ts         key resolution chain
-lib/format.ts       fetch helper, reset ETA, percent rounding
+lib/types.ts        Provider / ProviderResult / ProviderView / WindowStat contracts
+lib/keys.ts         key candidates pi cannot supply (key file, env) + source labels
+lib/query.ts        candidate resolution and retry policy, diagnostics for preview
+lib/render.ts       usage-line renderer, shared with the preview scripts
+lib/format.ts       HTTP helper with failure reasons, reset ETA, percent rounding
 lib/footer.ts       custom footer: pwd / stats / other statuses / usage line last
 providers/go.ts     OpenCode Go
 providers/zai.ts    ZAI / GLM Coding Plan
@@ -112,8 +140,8 @@ scripts/preview-footer.ts whole footer, offline
 
 ## Adding a provider
 
-1. Create `providers/<id>.ts` exporting a `Provider` (`id`, `piProviderIds` — the matching pi provider id(s) from `ctx.model.provider`, `label`, `envVar`, `fetch(key) → { windows?, note? } | null`).
-2. Append it to `PROVIDERS` in `index.ts`.
+1. Create `providers/<id>.ts` exporting a `Provider` (`id`, `piProviderIds` — the matching pi provider id(s) from `ctx.model.provider`, `label`, `envVar`, `fetch(key) → { view, authFailed?, reason? }`). Set `authFailed: true` only when the endpoint rejected the key itself, and put a one-line `reason` on every `view: null` — that string is what `bun run preview` prints.
+2. Append it to `PROVIDERS` in `index.ts` and `scripts/preview.ts`.
 3. If the endpoint needs a key that isn't the session's pi auth, drop it in `~/.pi/keys/<id>`.
 
 ## License

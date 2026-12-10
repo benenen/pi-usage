@@ -1,7 +1,7 @@
-/** OpenCode Go — https://opencode.ai/zen/go/v1/usage */
+/** OpenCode Zen Go — https://opencode.ai/zen/go/v1/usage */
 
-import { getJson, fmtEta, pct } from "../lib/format.ts";
-import type { Provider, WindowStat } from "../lib/types.ts";
+import { getJson, pct } from "../lib/format.ts";
+import type { Provider, ProviderResult, WindowStat } from "../lib/types.ts";
 
 const URL_GO_USAGE = "https://opencode.ai/zen/go/v1/usage";
 
@@ -10,10 +10,12 @@ interface ZenWindow {
   resetsAt?: string;
 }
 
-async function fetchGo(key: string) {
-  const data = await getJson(URL_GO_USAGE, key);
-  const u = data?.usage;
-  if (!u) return null;
+async function fetchGo(key: string): Promise<ProviderResult> {
+  const res = await getJson(URL_GO_USAGE, key);
+  if (!res.ok) return { view: null, authFailed: res.authFailed, reason: res.reason };
+
+  const u = res.body?.usage;
+  if (!u) return { view: null, reason: "no usage in response" };
 
   const mk = (w: ZenWindow | undefined, label: string): WindowStat | null => {
     const percent = pct(w?.percent);
@@ -28,8 +30,8 @@ async function fetchGo(key: string) {
   const windows = [mk(u.rolling, "5h"), mk(u.weekly, "wk"), mk(u.monthly, "mo")].filter(
     (w): w is WindowStat => w !== null,
   );
-  if (windows.length === 0) return null;
-  return { windows };
+  if (windows.length === 0) return { view: null, reason: "no usable window in response" };
+  return { view: { windows } };
 }
 
 export const goProvider: Provider = {
@@ -39,5 +41,3 @@ export const goProvider: Provider = {
   envVar: "OPENCODE_GO_API_KEY",
   fetch: fetchGo,
 };
-
-export { fmtEta };

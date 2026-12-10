@@ -1,45 +1,50 @@
 /**
- * Render the status line in a terminal without pi.
- * Exercises the exact same providers + renderer as the extension.
+ * Render the footer line in a terminal without pi.
+ * Exercises the exact same providers, key candidates, retry policy and
+ * renderer as the extension, and explains every provider it had to skip.
+ *
+ * Without a pi runtime this reads ~/.pi/agent/auth.json directly for the
+ * credentials ctx.modelRegistry would have supplied.
  */
 
-import { resolveKey } from "../lib/keys.ts";
-import { fmtEta } from "../lib/format.ts";
-import type { Provider, ProviderView } from "../lib/types.ts";
+import { localCandidates, queryProvider } from "../lib/query.ts";
+import { renderView } from "../lib/render.ts";
+import type { Provider, Theme } from "../lib/types.ts";
 import { goProvider } from "../providers/go.ts";
 import { zaiProvider } from "../providers/zai.ts";
 import { deepseekProvider } from "../providers/deepseek.ts";
 
 const PROVIDERS: Provider[] = [goProvider, zaiProvider, deepseekProvider];
 
-const noTheme = { fg: (_c: string, t: string) => t };
-
-function renderView(view: ProviderView): string {
-  const parts: string[] = [];
-  for (const w of view.windows ?? []) parts.push(`${w.label} ${w.percent}%`);
-  const etas = (view.windows ?? []).map((w) => fmtEta(w.resetAt)).filter((e): e is string => !!e);
-  if (etas.length > 0) parts.push(etas[0]);
-  if (view.note) parts.push(view.note);
-  return parts.join(" | ");
-}
+/** No-op theme: the preview prints plain text. */
+const noTheme: Theme = { fg: (_color: string, text: string) => text };
 
 const segments: string[] = [];
 // When run inside pi, only show the provider of the active session
 // (mirrors the extension; omit PI_PROVIDER to preview every provider).
 const activeProvider = process.env.PI_PROVIDER;
+
+function checkedSources(p: Provider): string {
+  return [`auth.json:${p.piProviderIds.join("|")}`, `keys/${p.id}`, `env:${p.envVar}`].join(", ");
+}
+
 for (const p of PROVIDERS) {
   if (activeProvider && !p.piProviderIds.includes(activeProvider)) continue;
-  const key = resolveKey(p.id, p.envVar);
-  if (!key) {
-    console.error(`[skip] ${p.id}: no key (checked ~/.pi/keys/${p.id}, ${p.envVar}, bridge.toml)`);
+
+  const keys = localCandidates(p);
+  if (keys.length === 0) {
+    console.error(`[skip] ${p.id}: no key (checked ${checkedSources(p)})`);
     continue;
   }
-  const view = await p.fetch(key);
-  if (!view) {
-    console.error(`[skip] ${p.id}: endpoint unavailable`);
+
+  const outcome = await queryProvider(p, keys);
+  if (!outcome.view) {
+    console.error(`[skip] ${p.id}: ${outcome.reason} (${keys.length} candidate key(s))`);
     continue;
   }
-  segments.push(`${p.label} ${renderView(view)}`);
+
+  console.error(`[ok]   ${p.id}: ${outcome.source}`);
+  segments.push(`${p.label} ${renderView(noTheme, outcome.view)}`);
 }
 
 console.log(segments.length ? `☁ ${segments.join("  ·  ")}` : "(nothing to show)");

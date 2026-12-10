@@ -14,11 +14,24 @@ export interface WindowStat {
   resetAt?: number;
 }
 
-/** What a provider renders into the status line, minus its label. */
+/** What a provider renders into the footer line, minus its label. */
 export interface ProviderView {
   windows?: WindowStat[];
   /** Extra trailing note (plan level, currency balance, …). */
   note?: string;
+}
+
+/** Outcome of one usage call: a view, or why there is none. */
+export interface ProviderResult {
+  view: ProviderView | null;
+  /**
+   * True only when the endpoint rejected the key itself (401, expired key).
+   * Another candidate key may then answer; every other failure cannot be fixed
+   * by switching keys.
+   */
+  authFailed?: boolean;
+  /** One line explaining a null `view`; surfaced by `bun run preview`. */
+  reason?: string;
 }
 
 export interface Provider {
@@ -26,10 +39,10 @@ export interface Provider {
   id: string;
   /** pi provider ids of the active session (ctx.model.provider). */
   piProviderIds: string[];
-  /** Label shown in the status line. */
+  /** Label shown in the footer line. */
   label: string;
   /** Env var checked for the API key. */
   envVar: string;
-  /** Fetch usage and return a view, or null when unavailable. */
-  fetch(key: string): Promise<ProviderView | null>;
+  /** Fetch usage and report either a view or a diagnosed failure. */
+  fetch(key: string): Promise<ProviderResult>;
 }
